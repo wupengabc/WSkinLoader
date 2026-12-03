@@ -24,10 +24,12 @@ public class ModConfig {
     }
 
     private static ModConfig INSTANCE;
+    private static Path serverProfile;
+    private transient Path storagePath;
 
     private static final Object SAVE_LOCK = new Object();
     private static long saveRevision;
-    private static long writtenRevision;
+    private static final Map<Path, Long> WRITTEN_REVISIONS = new HashMap<>();
 
     // 皮肤API配置列表（URL和别名）
     public List<ApiConfig> skinApis = new ArrayList<>();
@@ -152,6 +154,8 @@ public class ModConfig {
         //       开启后才强制从自定义 API 获取
         public boolean useCustomApi = false;
 
+        public String localOutfit = "";
+
         // 使用哪个 API（索引，-1 表示使用所有 API 按顺序尝试）
         // 描述：指定使用第几个API（从0开始），-1表示按顺序尝试所有API直到成功
         public int apiIndex = -1;
@@ -162,6 +166,7 @@ public class ModConfig {
         public TextureOverride deepCopy() {
             TextureOverride copy = new TextureOverride();
             copy.useCustomApi = this.useCustomApi;
+            copy.localOutfit = this.localOutfit;
             copy.apiIndex = this.apiIndex;
             return copy;
         }
@@ -273,26 +278,56 @@ public class ModConfig {
     public static ModConfig getInstance() {
         synchronized (ModConfig.class) {
             if (INSTANCE == null) {
-                INSTANCE = loadInternal();
+                INSTANCE = loadInternal(ConfigPath.VALUE);
             }
             return INSTANCE;
         }
     }
 
-    public static ModConfig load() {
-        synchronized (ModConfig.class) {
-            INSTANCE = loadInternal();
-            return INSTANCE;
+    public static synchronized boolean enterServer(String address) {
+        Path previous = INSTANCE == null ? ConfigPath.VALUE : INSTANCE.path();
+        if (address == null || address.isBlank()) {
+            serverProfile = null;
+        } else {
+            var server = net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(address);
+            String normalized = server.getHost().toLowerCase(java.util.Locale.ROOT) + ":" + server.getPort();
+            var id = java.util.UUID.nameUUIDFromBytes(normalized.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            serverProfile = ConfigPath.VALUE.resolveSibling("wskinloader/servers/" + id + ".json");
         }
+        Path target = serverProfile != null && Files.isRegularFile(serverProfile) ? serverProfile : ConfigPath.VALUE;
+        if (previous.equals(target)) return false;
+        INSTANCE = loadInternal(target);
+        return true;
     }
 
-    private static ModConfig loadInternal() {
-        Path configPath = ConfigPath.VALUE;
+    public static synchronized boolean selectServerProfile(boolean useServerProfile) {
+        if (useServerProfile && serverProfile == null) return false;
+        Path target = useServerProfile ? serverProfile : ConfigPath.VALUE;
+        if (getInstance().path().equals(target)) return true;
+        if (useServerProfile && !Files.isRegularFile(target)) {
+            ModConfig copy = new ModConfig();
+            copy.storagePath = target;
+            copy.applyFrom(getInstance().deepCopy());
+            copy.save();
+            if (!Files.isRegularFile(target)) return false;
+            INSTANCE = copy;
+        } else {
+            INSTANCE = loadInternal(target);
+        }
+        return true;
+    }
+
+    private Path path() {
+        return storagePath == null ? ConfigPath.VALUE : storagePath;
+    }
+
+    private static ModConfig loadInternal(Path configPath) {
         if (Files.exists(configPath)) {
             try {
                 String json = Files.readString(configPath);
                 ModConfig config = GSON.fromJson(json, ModConfig.class);
                 if (config != null) {
+                    config.storagePath = configPath;
                     // 向后兼容：确保集合字段不为 null
                     if (config.skinApis == null) config.skinApis = new ArrayList<>();
                     if (config.capeApis == null) config.capeApis = new ArrayList<>();
@@ -305,6 +340,8 @@ public class ModConfig {
                     for (PlayerOverride override : config.playerOverrides.values()) {
                         if (override.skin == null) override.skin = new TextureOverride();
                         if (override.cape == null) override.cape = new TextureOverride();
+                        if (override.skin.localOutfit == null) override.skin.localOutfit = "";
+                        if (override.cape.localOutfit == null) override.cape.localOutfit = "";
                         if (!"auto".equals(override.modelType) && !"slim".equals(override.modelType) && !"wide".equals(override.modelType)) {
                             override.modelType = "auto";
                         }
@@ -371,13 +408,14 @@ public class ModConfig {
             }
         }
         ModConfig config = new ModConfig();
+        config.storagePath = configPath;
         config.save();
         return config;
     }
 
     public void save() {
         synchronized (SAVE_LOCK) {
-            writeSnapshot(GSON.toJson(this), ++saveRevision);
+            writeSnapshot(path(), GSON.toJson(this), ++saveRevision);
         }
     }
     
@@ -388,20 +426,20 @@ public class ModConfig {
         synchronized (SAVE_LOCK) {
             String json = GSON.toJson(this);
             long revision = ++saveRevision;
-            CompletableFuture.runAsync(() -> writeSnapshot(json, revision));
+            Path configPath = path();
+            CompletableFuture.runAsync(() -> writeSnapshot(configPath, json, revision));
         }
     }
 
-    private static void writeSnapshot(String json, long revision) {
+    private static void writeSnapshot(Path configPath, String json, long revision) {
         synchronized (SAVE_LOCK) {
-            if (revision < writtenRevision) return;
-            Path configPath = ConfigPath.VALUE;
+            if (revision < WRITTEN_REVISIONS.getOrDefault(configPath, 0L)) return;
             try {
                 Files.createDirectories(configPath.getParent());
                 Path tempPath = configPath.resolveSibling(configPath.getFileName() + ".tmp");
                 Files.writeString(tempPath, json);
-                moveConfigFile(tempPath);
-                writtenRevision = revision;
+                moveConfigFile(tempPath, configPath);
+                WRITTEN_REVISIONS.put(configPath, revision);
             } catch (IOException e) {
                 LOGGER.error("[WSkinLoader] 保存配置文件失败: {}", configPath, e);
             }
@@ -498,11 +536,11 @@ public class ModConfig {
         return "暂无别名";
     }
 
-    private static void moveConfigFile(Path tempPath) throws IOException {
+    private static void moveConfigFile(Path tempPath, Path configPath) throws IOException {
         try {
-            Files.move(tempPath, ConfigPath.VALUE, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            Files.move(tempPath, configPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-            Files.move(tempPath, ConfigPath.VALUE, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(tempPath, configPath, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 

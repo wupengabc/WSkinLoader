@@ -7,6 +7,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.wupeng.wskinloader.client.config.ModConfig;
 import com.wupeng.wskinloader.client.skin.SkinLoader;
+import com.wupeng.wskinloader.client.skin.PlayerNameCache;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
@@ -58,6 +59,12 @@ public final class WSkinCommand {
                 .then(ClientCommands.literal("skin").executes(context -> resetMapping(context, true)))
                 .then(ClientCommands.literal("cape").executes(context -> resetMapping(context, false))));
 
+        node.then(ClientCommands.literal("inspect")
+                .then(ClientCommands.argument("player", StringArgumentType.word()).executes(WSkinCommand::inspect)));
+        node.then(ClientCommands.literal("profile")
+                .then(ClientCommands.literal("use").executes(context -> selectProfile(context, true)))
+                .then(ClientCommands.literal("global").executes(context -> selectProfile(context, false))));
+        node.then(OutfitCommand.create());
         dispatcher.register(node);
     }
 
@@ -68,6 +75,7 @@ public final class WSkinCommand {
         source.sendFeedback(Component.translatable("wskinloader.command.usage.cape"));
         source.sendFeedback(Component.translatable("wskinloader.command.usage.reset_skin"));
         source.sendFeedback(Component.translatable("wskinloader.command.usage.reset_cape"));
+        source.sendFeedback(Component.translatable("wskinloader.command.usage.new"));
         // A bare /wskin is informational only.
         return 0;
     }
@@ -100,8 +108,10 @@ public final class WSkinCommand {
         ModConfig.PlayerOverride override = getOrCreateOverride(ownerName);
         if (skin) {
             override.skinSourcePlayer = sourceName;
+            override.skin.localOutfit = "";
         } else {
             override.capeSourcePlayer = sourceName;
+            override.cape.localOutfit = "";
         }
         ModConfig.getInstance().save();
 
@@ -128,8 +138,10 @@ public final class WSkinCommand {
         if (override != null) {
             if (skin) {
                 override.skinSourcePlayer = "";
+                override.skin.localOutfit = "";
             } else {
                 override.capeSourcePlayer = "";
+                override.cape.localOutfit = "";
             }
             ModConfig.getInstance().save();
         }
@@ -148,7 +160,7 @@ public final class WSkinCommand {
      * source player's premium texture and only falls back to the custom APIs when
      * that account has none.
      */
-    private static ModConfig.PlayerOverride getOrCreateOverride(String playerName) {
+    static ModConfig.PlayerOverride getOrCreateOverride(String playerName) {
         ModConfig config = ModConfig.getInstance();
         ModConfig.PlayerOverride override = config.getPlayerOverride(playerName);
         if (override == null) {
@@ -171,6 +183,50 @@ public final class WSkinCommand {
         }
         // Pass the name explicitly: reload(name) does not depend on the name cache
         // being populated yet, which is not guaranteed when the command runs.
-        SkinLoader.reload(player.getUUID(), player.getGameProfile().name());
+        SkinLoader.reload(player.getGameProfile().id(), player.getGameProfile().name());
+    }
+
+    private static int inspect(CommandContext<FabricClientCommandSource> context) {
+        String name = StringArgumentType.getString(context, "player");
+        var source = context.getSource();
+        var connection = source.getClient().getConnection();
+        var info = connection == null ? null : connection.getPlayerInfoIgnoreCase(name);
+        var local = source.getPlayer();
+        var profile = info != null ? info.getProfile()
+                : local != null && local.getGameProfile().name().equalsIgnoreCase(name) ? local.getGameProfile() : null;
+        var id = profile != null ? profile.id() : PlayerNameCache.snapshot().entrySet().stream()
+                .filter(entry -> entry.getValue().equalsIgnoreCase(name)).map(java.util.Map.Entry::getKey)
+                .findFirst().orElse(null);
+        if (id == null) {
+            source.sendError(Component.translatable("wskinloader.inspect.unknown", name));
+            return 0;
+        }
+        var inspection = SkinLoader.inspect(id);
+        if (inspection == null) {
+            if (profile != null) SkinLoader.ensureLoaded(profile);
+            else SkinLoader.ensureLoaded(id);
+            source.sendFeedback(Component.translatable("wskinloader.inspect.pending", name));
+            return 1;
+        }
+        source.sendFeedback(Component.translatable("wskinloader.inspect.title", name));
+        source.sendFeedback(Component.translatable("wskinloader.config.tab.skin_api"));
+        inspection.skin().forEach(attempt -> source.sendFeedback(attempt.message()));
+        source.sendFeedback(Component.translatable("wskinloader.config.tab.cape_api"));
+        inspection.cape().forEach(attempt -> source.sendFeedback(attempt.message()));
+        return 1;
+    }
+
+    private static int selectProfile(CommandContext<FabricClientCommandSource> context, boolean server) {
+        ModConfig previous = ModConfig.getInstance();
+        if (!ModConfig.selectServerProfile(server)) {
+            context.getSource().sendError(Component.translatable("wskinloader.profile.unavailable"));
+            return 0;
+        }
+        if (previous != ModConfig.getInstance()) {
+            SkinLoader.switchProfile();
+            SkinLoader.reloadLocalPlayer();
+        }
+        context.getSource().sendFeedback(Component.translatable(server ? "wskinloader.profile.server" : "wskinloader.profile.global"));
+        return 1;
     }
 }

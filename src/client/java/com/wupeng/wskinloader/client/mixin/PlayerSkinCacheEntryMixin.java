@@ -4,8 +4,8 @@ import com.mojang.authlib.GameProfile;
 import com.wupeng.wskinloader.client.config.ModConfig;
 import com.wupeng.wskinloader.client.skin.SkinCache;
 import com.wupeng.wskinloader.client.skin.SkinLoader;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.font.GlyphRenderTypes;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.PlayerSkinRenderCache;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.blockentity.SkullBlockRenderer;
@@ -68,11 +68,7 @@ public abstract class PlayerSkinCacheEntryMixin {
 
         // 缓存里已有皮肤时由 getter 注入负责替换；没有则触发一次加载。
         if (SkinCache.getSkin(gameProfile.id()) == null) {
-            Minecraft client = Minecraft.getInstance();
-            if (client != null && client.getSkinManager() != null) {
-                PlayerSkinProviderAccessor accessor = (PlayerSkinProviderAccessor) client.getSkinManager();
-                SkinLoader.loadSkinForProfile(gameProfile, accessor.getDownloader());
-            }
+            SkinLoader.ensureLoaded(gameProfile);
         }
     }
 

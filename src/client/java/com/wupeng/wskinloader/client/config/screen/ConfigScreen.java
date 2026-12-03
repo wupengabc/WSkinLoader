@@ -6,8 +6,10 @@ import com.wupeng.wskinloader.client.config.ModConfig.ConfigData;
 import com.wupeng.wskinloader.client.config.ModConfig.PlayerOverride;
 import com.wupeng.wskinloader.client.render.RenderBackendInfo;
 import com.wupeng.wskinloader.client.skin.PlayerNameCache;
+import com.wupeng.wskinloader.client.skin.LocalOutfits;
 import com.wupeng.wskinloader.client.skin.PlayerSkinSourceCache;
 import com.wupeng.wskinloader.client.skin.SkinCache;
+import com.wupeng.wskinloader.client.skin.SkinDiagnostics;
 import com.wupeng.wskinloader.client.skin.SkinLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -19,6 +21,7 @@ import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.gui.components.StringWidget;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
 import net.minecraft.client.gui.layouts.LinearLayout;
@@ -54,7 +57,8 @@ public class ConfigScreen extends Screen {
             "wskinloader.config.tab.skin_api",
             "wskinloader.config.tab.cape_api",
             "wskinloader.config.tab.player_override",
-            "wskinloader.config.tab.cache"
+            "wskinloader.config.tab.cache",
+            "wskinloader.config.tab.outfits"
     };
 
     private static final String FEEDBACK_URL = "https://github.com/wupengabc/wskinloader/issues";
@@ -67,6 +71,7 @@ public class ConfigScreen extends Screen {
     private static final int GAP = 6;
 
     private final Screen parent;
+    private ModConfig editingConfig;
     private ConfigData editData;
     private boolean dirty = false;
     private String validationError;
@@ -100,7 +105,8 @@ public class ConfigScreen extends Screen {
     @Override
     protected void init() {
         if (this.editData == null) {
-            this.editData = ModConfig.getInstance().deepCopy();
+            this.editingConfig = ModConfig.getInstance();
+            this.editData = this.editingConfig.deepCopy();
         }
 
         this.contentWidgets.clear();
@@ -242,6 +248,7 @@ public class ConfigScreen extends Screen {
             case 1, 2 -> this.buildApiTab();
             case 3 -> this.buildPlayerTab();
             case 4 -> this.buildCacheTab();
+            case 5 -> this.buildOutfitTab();
         }
     }
 
@@ -406,20 +413,22 @@ public class ConfigScreen extends Screen {
             String alias = api.alias != null && !api.alias.isEmpty() ? api.alias
                     : Component.translatable("wskinloader.config.api.no_alias").getString();
             int index = i;
+            Button up = this.moveApiButton(apis, index, -1);
+            Button down = this.moveApiButton(apis, index, 1);
             list.addRow(new RowList.Row(
                     Component.literal(alias),
                     Component.literal(api.url != null ? api.url : ""),
-                    List.of(
+                    List.of(up, down,
                             Button.builder(Component.translatable("wskinloader.config.button.edit"), button -> {
                                 this.editingApiIndex = index;
                                 this.refreshContent();
-                            }).size(BUTTON_WIDTH, BUTTON_HEIGHT).build(),
+                            }).size(36, BUTTON_HEIGHT).build(),
                             Button.builder(Component.translatable("wskinloader.config.button.delete"), button -> {
                                 this.adjustApiIndexes(apis == this.editData.skinApis, index);
                                 apis.remove(index);
                                 this.markDirty();
                                 this.refreshContent();
-                            }).size(BUTTON_WIDTH, BUTTON_HEIGHT).build())));
+                            }).size(36, BUTTON_HEIGHT).build())));
         }
 
         this.contentLayout = () -> {
@@ -486,6 +495,22 @@ public class ConfigScreen extends Screen {
         }).width(100).build();
         this.addContentWidget(cancel);
 
+        StringWidget probeResult = new StringWidget(this.contentWidth(), 12, Component.empty(), this.font);
+        this.addContentWidget(probeResult);
+        Button testApi = Button.builder(Component.translatable("wskinloader.config.api.test"), button -> {
+            if (this.minecraft == null) return;
+            var player = this.minecraft.player;
+            String name = player == null ? this.minecraft.getUser().getName() : player.getGameProfile().name();
+            button.active = false;
+            probeResult.setMessage(Component.translatable("wskinloader.config.api.testing", name));
+            SkinDiagnostics.testApi(urlField.getValue().trim(), name, apis == this.editData.skinApis)
+                    .thenAcceptAsync(result -> {
+                        button.active = true;
+                        probeResult.setMessage(result.message());
+                    }, this.minecraft);
+        }).width(100).build();
+        this.addContentWidget(testApi);
+
         this.setInitialFocus(aliasField);
 
         this.contentLayout = () -> {
@@ -505,6 +530,10 @@ public class ConfigScreen extends Screen {
             y += BUTTON_HEIGHT + GAP + 4;
             confirm.setPosition(x, y);
             cancel.setPosition(x + 104, y);
+            y += BUTTON_HEIGHT + GAP;
+            testApi.setPosition(x, y);
+            probeResult.setPosition(x, y + BUTTON_HEIGHT + GAP);
+            probeResult.setWidth(this.contentWidth());
         };
     }
 
@@ -556,8 +585,10 @@ public class ConfigScreen extends Screen {
             String value = nameField.getValue().trim();
             if (skin) {
                 override.skinSourcePlayer = value;
+                override.skin.localOutfit = "";
             } else {
                 override.capeSourcePlayer = value;
+                override.cape.localOutfit = "";
             }
             this.markDirty();
             this.settingMapping = false;
@@ -736,7 +767,8 @@ public class ConfigScreen extends Screen {
         list.addRow(new RowList.Row(Component.translatable("wskinloader.config.override.mapping_section"), null, List.of()));
         list.addRow(new RowList.Row(
                 Component.translatable("wskinloader.config.override.mapping_skin"),
-                override.skinSourcePlayer.isBlank()
+                !override.skin.localOutfit.isBlank() ? Component.literal(override.skin.localOutfit)
+                        : override.skinSourcePlayer.isBlank()
                         ? Component.translatable("wskinloader.config.override.mapping_self")
                         : Component.literal(override.skinSourcePlayer),
                 List.of(
@@ -747,12 +779,14 @@ public class ConfigScreen extends Screen {
                         }).size(BUTTON_WIDTH, BUTTON_HEIGHT).build(),
                         Button.builder(Component.translatable("wskinloader.config.button.clear"), button -> {
                             override.skinSourcePlayer = "";
+                            override.skin.localOutfit = "";
                             this.markDirty();
                             this.refreshContent();
                         }).size(BUTTON_WIDTH, BUTTON_HEIGHT).build())));
         list.addRow(new RowList.Row(
                 Component.translatable("wskinloader.config.override.mapping_cape"),
-                override.capeSourcePlayer.isBlank()
+                !override.cape.localOutfit.isBlank() ? Component.literal(override.cape.localOutfit)
+                        : override.capeSourcePlayer.isBlank()
                         ? Component.translatable("wskinloader.config.override.mapping_self")
                         : Component.literal(override.capeSourcePlayer),
                 List.of(
@@ -763,6 +797,7 @@ public class ConfigScreen extends Screen {
                         }).size(BUTTON_WIDTH, BUTTON_HEIGHT).build(),
                         Button.builder(Component.translatable("wskinloader.config.button.clear"), button -> {
                             override.capeSourcePlayer = "";
+                            override.cape.localOutfit = "";
                             this.markDirty();
                             this.refreshContent();
                         }).size(BUTTON_WIDTH, BUTTON_HEIGHT).build())));
@@ -908,6 +943,55 @@ public class ConfigScreen extends Screen {
         this.contentLayout = () -> this.placeRows(list, 0);
     }
 
+    private void buildOutfitTab() {
+        RowList list = this.newRowList();
+        list.addRow(new RowList.Row(Component.translatable("wskinloader.outfit.import_hint"), null, List.of()));
+        this.contentLayout = () -> this.placeRowsFull(list, 0);
+        try {
+            List<String> outfits = LocalOutfits.list();
+            if (outfits.isEmpty()) {
+                list.addRow(new RowList.Row(Component.translatable("wskinloader.outfit.empty"), null, List.of()));
+                return;
+            }
+            for (String name : outfits) {
+                Button preview = Button.builder(Component.translatable("wskinloader.config.button.preview"), button -> {
+                    button.active = false;
+                    LocalOutfits.preview(name, () -> this.minecraft != null && this.minecraft.gui.screen() == this)
+                            .whenCompleteAsync((result, error) -> {
+                                button.active = true;
+                                if (this.minecraft.gui.screen() != this) {
+                                    if (result != null) result.close();
+                                    return;
+                                }
+                                if (result == null || error != null) {
+                                    this.validationError = Component.translatable("wskinloader.outfit.preview_error", name).getString();
+                                } else {
+                                    this.minecraft.setScreenAndShow(new SkinPreviewScreen(this, name, result));
+                                }
+                            }, this.minecraft);
+                }).size(BUTTON_WIDTH, BUTTON_HEIGHT).build();
+                Button use = Button.builder(Component.translatable("wskinloader.outfit.select"), button -> {
+                    var player = this.minecraft.player;
+                    if (player == null) return;
+                    PlayerOverride override = this.editData.playerOverrides.computeIfAbsent(
+                            player.getGameProfile().name(), ignored -> new PlayerOverride());
+                    override.skin.localOutfit = LocalOutfits.hasImage(name, true) ? name : "";
+                    override.cape.localOutfit = LocalOutfits.hasImage(name, false) ? name : "";
+                    this.markDirty();
+                    this.refreshContent();
+                }).size(BUTTON_WIDTH, BUTTON_HEIGHT).build();
+                preview.active = this.minecraft != null && this.minecraft.player != null;
+                use.active = preview.active;
+                var local = preview.active ? this.editData.playerOverrides.get(this.minecraft.player.getGameProfile().name()) : null;
+                boolean selected = local != null && (name.equals(local.skin.localOutfit) || name.equals(local.cape.localOutfit));
+                list.addRow(new RowList.Row(Component.literal(name),
+                        selected ? Component.translatable("wskinloader.outfit.selected") : null, List.of(preview, use)));
+            }
+        } catch (java.io.IOException e) {
+            list.addRow(new RowList.Row(Component.translatable("wskinloader.outfit.read_error"), null, List.of()));
+        }
+    }
+
     // ------------------------------------------------------------------
     // RENDERING
     // ------------------------------------------------------------------
@@ -950,6 +1034,10 @@ public class ConfigScreen extends Screen {
         this.validationError = null;
 
         ModConfig live = ModConfig.getInstance();
+        if (live != this.editingConfig) {
+            this.validationError = Component.translatable("wskinloader.profile.changed").getString();
+            return;
+        }
         // Only invalidate caches when something that actually affects skin
         // resolution changed. Display-only toggles must not wipe the cache.
         boolean skinConfigChanged = !sameApis(live.skinApis, this.editData.skinApis)
@@ -1010,7 +1098,8 @@ public class ConfigScreen extends Screen {
     }
 
     private static boolean sameTexture(ModConfig.TextureOverride a, ModConfig.TextureOverride b) {
-        return a.useCustomApi == b.useCustomApi && a.apiIndex == b.apiIndex;
+        return a.useCustomApi == b.useCustomApi && a.apiIndex == b.apiIndex
+                && Objects.equals(a.localOutfit, b.localOutfit);
     }
 
     @Override
@@ -1057,6 +1146,24 @@ public class ConfigScreen extends Screen {
                 texture.apiIndex--;
             }
         }
+    }
+
+    private Button moveApiButton(List<ApiConfig> apis, int index, int direction) {
+        int target = index + direction;
+        Component label = Component.translatable(direction < 0 ? "wskinloader.config.api.move_up" : "wskinloader.config.api.move_down");
+        Button move = Button.builder(Component.literal(direction < 0 ? "↑" : "↓"), button -> {
+            java.util.Collections.swap(apis, index, target);
+            boolean skin = apis == this.editData.skinApis;
+            for (PlayerOverride override : this.editData.playerOverrides.values()) {
+                var texture = skin ? override.skin : override.cape;
+                if (texture.apiIndex == index) texture.apiIndex = target;
+                else if (texture.apiIndex == target) texture.apiIndex = index;
+            }
+            this.markDirty();
+            this.refreshContent();
+        }).tooltip(Tooltip.create(label)).size(20, BUTTON_HEIGHT).build();
+        move.active = target >= 0 && target < apis.size();
+        return move;
     }
 
     // ------------------------------------------------------------------

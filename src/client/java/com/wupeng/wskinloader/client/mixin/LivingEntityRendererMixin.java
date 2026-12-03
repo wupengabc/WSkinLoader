@@ -45,7 +45,7 @@ public abstract class LivingEntityRendererMixin<T extends Entity, S extends Enti
         }
 
         // 获取皮肤来源
-        String source = PlayerSkinSourceCache.getSource(player.getUUID());
+        String source = PlayerSkinSourceCache.getSource(player.getGameProfile().id());
         if (source == null || source.isEmpty()) {
             return;
         }

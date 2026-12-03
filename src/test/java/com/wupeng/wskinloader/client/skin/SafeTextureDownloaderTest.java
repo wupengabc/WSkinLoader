@@ -79,6 +79,53 @@ class SafeTextureDownloaderTest {
         assertThrows(IOException.class, () -> SafeTextureDownloader.redirectTarget(from, "http://example.com/a"));
         assertThrows(IOException.class, () -> SafeTextureDownloader.redirectTarget(from, "https://127.0.0.1/a"));
         assertThrows(IOException.class, () -> SafeTextureDownloader.redirectTarget(from, "https://[fd00::1]/a"));
+        assertThrows(IOException.class, () -> SafeTextureDownloader.redirectTarget(from, "https://198.18.1.117/a"));
+    }
+
+    @Test
+    void recognizesCommonIpv4AndIpv6FakeIpRangesWithoutAllowingIpLiterals() {
+        var ranges = new FakeIpRanges("");
+        for (String ip : new String[] {"198.18.1.117", "198.19.255.254", "2001:2:0:ffff::1"}) {
+            InetAddress address = InetAddress.ofLiteral(ip);
+            assertFalse(SafeTextureDownloader.isPublicAddress(address), ip);
+            assertTrue(ranges.contains(address), ip);
+        }
+        for (String ip : new String[] {"198.17.255.255", "198.20.0.0", "2001:2:1::1", "fdfe:dcba:9876::2"}) {
+            assertFalse(ranges.contains(InetAddress.ofLiteral(ip)), ip);
+        }
+        assertFalse(com.wupeng.wskinloader.client.config.ModConfig.isAllowedApiUrl("https://198.19.1.117/a"));
+        assertFalse(com.wupeng.wskinloader.client.config.ModConfig.isAllowedApiUrl("https://[::ffff:198.18.1.117]/a"));
+        assertFalse(com.wupeng.wskinloader.client.config.ModConfig.isAllowedApiUrl("https://[2001:2::10]/a"));
+        assertThrows(IOException.class, () -> SafeTextureDownloader.redirectTarget(
+                URI.create("https://example.com/a"), "https://[2001:2::10]/b"));
+    }
+
+    @Test
+    void combinesCustomIpv4AndIpv6RangesAndIgnoresInvalidEntries() {
+        var ranges = new FakeIpRanges(" fdfe:dcba:9876::1/64, not.example/8, 172.31.208.1/20, fdfe::/129, 10.0.0.0/0");
+        for (String ip : new String[] {"fdfe:dcba:9876::1234", "172.31.223.12", "198.19.1.117", "2001:2::10"}) {
+            assertTrue(ranges.contains(InetAddress.ofLiteral(ip)), ip);
+        }
+        for (String ip : new String[] {"fdfe:dcba:9876:1::1", "172.31.224.1", "192.168.0.1", "10.1.0.1"}) {
+            assertFalse(ranges.contains(InetAddress.ofLiteral(ip)), ip);
+        }
+    }
+
+    @Test
+    void customRangesCannotAllowLoopbackLinkLocalOrMulticast() {
+        var ranges = new FakeIpRanges("127.0.0.0/8,169.254.0.0/16,224.0.0.0/4,::1/128,fe80::/10,ff00::/8,64:ff9b::/96");
+        for (String ip : new String[] {"127.1.2.3", "169.254.169.254", "224.0.0.1", "::1", "fe80::1", "ff02::1",
+                "64:ff9b::a9fe:a9fe", "::ffff:127.0.0.1"}) {
+            assertFalse(ranges.contains(InetAddress.ofLiteral(ip)), ip);
+        }
+    }
+
+    @Test
+    void upgradesLegacyMojangTextureUrlsWithoutRewritingCustomApis() {
+        assertEquals(URI.create("https://textures.minecraft.net/texture/hash?a=%2F"),
+                SafeTextureDownloader.upgradeMojangTextureUrl(URI.create("http://TEXTURES.MINECRAFT.NET:80/texture/hash?a=%2F")));
+        var custom = URI.create("http://textures.minecraft.net.example/texture/hash");
+        assertEquals(custom, SafeTextureDownloader.upgradeMojangTextureUrl(custom));
     }
 
     @Test
@@ -116,7 +163,9 @@ class SafeTextureDownloaderTest {
     void addressPolicyRejectsPrivateAndSpecialUseAddresses() throws Exception {
         for (String ip : new String[] {"127.0.0.1", "10.1.2.3", "169.254.1.1", "192.168.1.1", "100.64.0.2",
                 "224.0.0.1", "::1", "fc00::1", "fd12::1234", "fe80::1", "ff02::1", "::ffff:127.0.0.1"}) {
-            assertFalse(SafeTextureDownloader.isPublicAddress(InetAddress.getByName(ip)), ip);
+            InetAddress address = InetAddress.ofLiteral(ip);
+            assertFalse(SafeTextureDownloader.isPublicAddress(address), ip);
+            assertFalse(FakeIpRanges.CONFIGURED.contains(address), ip);
         }
     }
 

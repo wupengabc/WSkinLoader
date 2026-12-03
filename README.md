@@ -1,6 +1,6 @@
 # WSkinLoader
 
-[![GitHub License](https://img.shields.io/github/license/wupengabc/wskinloader)](LICENSE.txt)
+[![License](https://img.shields.io/badge/license-All%20Rights%20Reserved-lightgrey)](gradle/LICENSE.txt)
 [![GitHub Release](https://img.shields.io/github/v/release/wupengabc/wskinloader)](https://github.com/wupengabc/wskinloader/releases)
 [![GitHub Issues](https://img.shields.io/github/issues/wupengabc/wskinloader)](https://github.com/wupengabc/wskinloader/issues)
 [![CI](https://img.shields.io/github/actions/workflow/status/wupengabc/wskinloader/ci.yml?branch=master&label=CI)](https://github.com/wupengabc/wskinloader/actions)
@@ -48,10 +48,27 @@ All commands are client-side; type `/wskin` to print usage.
 | `/wskin cape <player>` | Use `<player>`'s cape as your own |
 | `/wskin reset skin` | Remove the skin mapping |
 | `/wskin reset cape` | Remove the cape mapping |
+| `/wskin inspect <player>` | Show recent skin and cape sources, cache hits, and fallback reasons |
+| `/wskin profile use` | Create or activate settings for the current multiplayer server. Saved profiles load automatically on reconnect |
+| `/wskin profile global` | Use global settings for this connection |
+| `/wskin outfit import <skin\|cape> <name> <path>` | Copy a local PNG into a named outfit. Relative paths start in the game directory |
+| `/wskin outfit list` | List locally saved outfits |
+| `/wskin outfit preview <name>` | Open the 3D preview |
+| `/wskin outfit use <name>` | Apply the saved outfit immediately on this client |
 
 - Mapping onto yourself is the same as resetting.
 - Mappings are saved to your per-player override config and take effect immediately (no relog).
 - When mapping is used, the arm model (slim/wide) automatically follows the source player's skin.
+
+Use **Test API** while editing a skin or cape API to check the URL with your current player name. Use **Local Outfits** to select or preview previously imported PNGs. Skin PNGs must be 64×64 or 64×32 pixels.
+
+HTTPS skin and cape downloads follow the system’s routes. The mod recognizes `198.18.0.0/15` and `2001:2::/48` automatically and verifies TLS against the texture hostname. Legacy Mojang texture URLs are upgraded to HTTPS automatically.
+
+For a custom Fake-IP pool, add its IPv4 or IPv6 CIDR to the launcher’s JVM arguments once. Separate multiple ranges with commas. The same setting covers every texture domain and server profile.
+
+```text
+-Dwskinloader.fakeIpRanges=172.31.208.0/20,fdfe:dcba:9876::/64
+```
 
 ---
 
@@ -61,11 +78,12 @@ All commands are client-side; type `/wskin` to print usage.
 
 1. Install **ModMenu**.
 2. Open **Mods → WSkinLoader → Configure**.
-3. Edit settings under the five tabs:
+3. Edit settings under the six tabs:
    - **General**: tab-list heads, name-tag labels, premium-first strategy, fallback behavior.
    - **Skin API** / **Cape API**: add, edit, reorder, or remove API sources.
    - **Player Override**: per-player rules and skin/cape mapping, with a 3D preview button.
    - **Cache**: cache statistics and "clear all".
+   - **Local Outfits**: view, preview and select saved local textures.
 
 ### Via file
 
@@ -138,7 +156,7 @@ For each texture (skin / cape), WSkinLoader resolves sources in this order:
      - Mojang temporarily unreachable → keep the premium skin untouched if `keepPremiumWhenUnavailable` is on (default), otherwise fall back.
 4. If every source fails, the vanilla default skin is used.
 
-Downloaded textures are cached locally (per player + source), so reloads are instant and offline-friendly. Failed Mojang lookups enter a 30-second cooldown to avoid request spam.
+Downloaded textures are cached by source so reloads can work offline. The disk cache is pruned to 128 MiB by last access. After six hours, an active texture is rechecked in the background while the existing one remains visible. Failed Mojang lookups enter a 30-second cooldown.
 
 ---
 
@@ -221,10 +239,27 @@ or in the config file:
 | `/wskin cape <玩家>` | 使用该玩家的披风 |
 | `/wskin reset skin` | 清除皮肤映射 |
 | `/wskin reset cape` | 清除披风映射 |
+| `/wskin inspect <玩家>` | 分别查看皮肤和披风的来源、缓存命中与回退原因 |
+| `/wskin profile use` | 启用当前多人服务器的独立配置。再次加入时会自动加载 |
+| `/wskin profile global` | 本次连接使用全局配置 |
+| `/wskin outfit import skin <收藏名> <路径>` | 导入本地 PNG 皮肤。披风将 `skin` 换为 `cape` |
+| `/wskin outfit list` | 查看本地收藏列表 |
+| `/wskin outfit preview <收藏名>` | 打开 3D 预览 |
+| `/wskin outfit use <收藏名>` | 在本客户端立即换上该收藏 |
 
 - 映射到自己等同于重置。
 - 映射会保存到玩家覆盖配置中，立即生效（无需重登）。
 - 使用映射时，粗细手臂模型会自动跟随来源玩家的皮肤。
+
+编辑皮肤或披风 API 时，点击 **测试 API** 可用当前玩家名发出测试请求。导入皮肤支持 64×64 和 64×32 PNG，相对路径从游戏目录计算。磁盘缓存按最近使用时间清理，容量上限为 128 MiB。正在使用的纹理过期后会在后台检查更新，期间继续显示已有纹理。
+
+HTTPS 皮肤和披风下载沿用系统路由，自动识别 `198.18.0.0/15` 和 `2001:2::/48`，并按纹理域名校验 TLS 证书。Mojang 的旧版 HTTP 纹理链接会自动升级为 HTTPS。
+
+代理使用自定义 Fake-IP 网段时，在启动器的 JVM 参数中填写一次代理配置里的 IPv4 或 IPv6 CIDR，多个网段用逗号分隔。该设置适用于所有纹理域名和服务器配置。
+
+```text
+-Dwskinloader.fakeIpRanges=172.31.208.0/20,fdfe:dcba:9876::/64
+```
 
 ---
 
@@ -234,11 +269,12 @@ or in the config file:
 
 1. 安装 **ModMenu**。
 2. 打开 **模组 → WSkinLoader → 配置**。
-3. 在五个标签页中修改设置：
+3. 在六个标签页中修改设置：
    - **通用**：Tab 头像、名称标签、正版优先策略、不可用回退行为。
    - **皮肤 API** / **披风 API**：添加、编辑、排序或删除 API 源。
    - **玩家覆盖**：按玩家配置规则和皮肤/披风映射，附 3D 预览按钮。
-   - **缓存**：缓存统计与"全部清除"。
+   - **缓存**：缓存统计与「全部清除」。
+   - **本地收藏**：查看、预览并选用导入的皮肤和披风。
 
 ### 通过配置文件
 
@@ -396,17 +432,11 @@ or in the config file:
 
 ## 贡献
 
-欢迎贡献！请查看 [CONTRIBUTING.md](CONTRIBUTING.md) 了解详情。
-
-## 相关文档
-
-- [架构设计](ARCHITECTURE.md)
-- [更新日志](CHANGELOG.md)
-- [贡献指南](CONTRIBUTING.md)
+欢迎贡献！可在 [GitHub Issues](https://github.com/wupengabc/wskinloader/issues) 讨论改动，也可以直接提交 Pull Request。
 
 ## 许可证
 
-本项目代码采用 **All-Rights-Reserved（保留所有权利）** 许可发布。详情见 [LICENSE.txt](LICENSE.txt)。
+本项目代码采用 **All-Rights-Reserved（保留所有权利）** 许可发布。详情见 [LICENSE.txt](gradle/LICENSE.txt)。
 
 ## 联系方式
 

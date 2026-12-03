@@ -14,9 +14,9 @@ public abstract class AbstractClientPlayerEntityMixin {
     @Inject(method = "getSkin", at = @At("RETURN"), cancellable = true)
     private void onGetSkin(CallbackInfoReturnable<PlayerSkin> cir) {
         AbstractClientPlayer player = (AbstractClientPlayer) (Object) this;
-        PlayerSkin modified = SkinTextureHelper.createModifiedSkin(player.getUUID(), cir.getReturnValue());
+        PlayerSkin modified = SkinTextureHelper.apply(player, cir.getReturnValue());
         
-        if (modified != null) {
+        if (modified != cir.getReturnValue()) {
             cir.setReturnValue(modified);
         }
     }

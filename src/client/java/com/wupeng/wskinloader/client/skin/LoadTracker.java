@@ -20,6 +20,10 @@ final class LoadTracker {
         return Long.valueOf(token).equals(active.get(uuid));
     }
 
+    synchronized boolean isLoading(UUID uuid) {
+        return active.containsKey(uuid);
+    }
+
     synchronized boolean publish(UUID uuid, long token, Runnable action) {
         if (!isCurrent(uuid, token)) return false;
         action.run();

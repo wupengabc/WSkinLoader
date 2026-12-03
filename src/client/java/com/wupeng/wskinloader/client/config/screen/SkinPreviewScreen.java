@@ -1,6 +1,7 @@
 package com.wupeng.wskinloader.client.config.screen;
 
 import com.wupeng.wskinloader.client.skin.SkinCache;
+import com.wupeng.wskinloader.client.skin.LocalOutfits;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -43,6 +44,7 @@ public class SkinPreviewScreen extends Screen {
     private final String playerName;
     private final UUID playerUuid;
     private final ClientAsset.Texture skinTexture;
+    private final LocalOutfits.Preview outfit;
 
     private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this);
     private final List<AbstractWidget> infoWidgets = new ArrayList<>();
@@ -62,16 +64,34 @@ public class SkinPreviewScreen extends Screen {
     private int previewH;
 
     public SkinPreviewScreen(Screen parent, String playerName, UUID playerUuid, ClientAsset.Texture skinTexture) {
+        this(parent, playerName, playerUuid, skinTexture, null);
+    }
+
+    public SkinPreviewScreen(Screen parent, String name, LocalOutfits.Preview outfit) {
+        this(parent, name, null, outfit.skin(), outfit);
+        this.forceSlim = outfit.model() == net.minecraft.world.entity.player.PlayerModelType.SLIM;
+    }
+
+    private SkinPreviewScreen(Screen parent, String playerName, UUID playerUuid, ClientAsset.Texture skinTexture,
+                              LocalOutfits.Preview outfit) {
         super(Component.translatable("wskinloader.preview.title", playerName));
         this.parent = parent;
         this.playerName = playerName;
         this.playerUuid = playerUuid;
         this.skinTexture = skinTexture;
+        this.outfit = outfit;
+    }
+
+    @Override
+    public void removed() {
+        if (this.outfit != null) this.outfit.close();
+        super.removed();
     }
 
     @Override
     protected void init() {
         this.infoWidgets.clear();
+        this.layout.removeChildren();
 
         this.layout.addTitleHeader(this.title, this.font);
 
@@ -179,9 +199,11 @@ public class SkinPreviewScreen extends Screen {
         if (skinToUse == null && this.playerUuid != null) {
             skinToUse = SkinCache.getSkin(this.playerUuid);
         }
-        ClientAsset.Texture capeToUse = this.playerUuid != null ? SkinCache.getCape(this.playerUuid) : null;
+        ClientAsset.Texture capeToUse = this.outfit != null ? this.outfit.cape()
+                : this.playerUuid != null ? SkinCache.getCape(this.playerUuid) : null;
 
-        boolean usingCurrentPlayerAsBase = this.playerUuid != null && !entity.getUUID().equals(this.playerUuid);
+        boolean usingCurrentPlayerAsBase = this.outfit != null
+                || this.playerUuid != null && !entity.getUUID().equals(this.playerUuid);
 
         int x0 = this.previewX + PREVIEW_INSET;
         int y0 = this.previewY + 22;
@@ -190,9 +212,12 @@ public class SkinPreviewScreen extends Screen {
 
         try {
             graphics.enableScissor(x0, y0, x1, y1);
-            this.extractEntityWithCustomTextures(graphics, x0, y0, x1, y1, this.modelSize, 0.0625F,
-                    this.rotationX, 0F, entity, skinToUse, capeToUse, usingCurrentPlayerAsBase);
-            graphics.disableScissor();
+            try {
+                this.extractEntityWithCustomTextures(graphics, x0, y0, x1, y1, this.modelSize, 0.0625F,
+                        this.rotationX, 0F, entity, skinToUse, capeToUse, usingCurrentPlayerAsBase);
+            } finally {
+                graphics.disableScissor();
+            }
         } catch (Exception e) {
             graphics.centeredText(this.font, Component.translatable("wskinloader.preview.error.render_failed"),
                     centerX, centerY, 0xFFFF7777);
@@ -204,7 +229,7 @@ public class SkinPreviewScreen extends Screen {
             return null;
         }
         for (net.minecraft.client.player.AbstractClientPlayer player : this.minecraft.level.players()) {
-            if (this.playerUuid != null && player.getUUID().equals(this.playerUuid)) {
+            if (this.playerUuid != null && player.getGameProfile().id().equals(this.playerUuid)) {
                 return player;
             }
             if (this.playerName != null && player.getName().getString().equals(this.playerName)) {

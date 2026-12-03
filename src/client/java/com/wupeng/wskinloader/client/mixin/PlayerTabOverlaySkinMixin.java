@@ -2,19 +2,15 @@ package com.wupeng.wskinloader.client.mixin;
 
 import com.wupeng.wskinloader.client.SuppressedHeadState;
 import com.wupeng.wskinloader.client.config.ModConfig;
-import com.wupeng.wskinloader.client.skin.SkinCache;
-import com.wupeng.wskinloader.client.skin.SkinLoader;
 import com.wupeng.wskinloader.client.util.ComponentFaceDetector;
+import com.wupeng.wskinloader.client.util.SkinTextureHelper;
 import net.minecraft.client.gui.components.PlayerTabOverlay;
 import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.core.ClientAsset;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.PlayerSkin;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
-
-import java.util.UUID;
 
 /**
  * Makes the tab list head use the skin resolved by WSkinLoader.
@@ -48,34 +44,19 @@ public abstract class PlayerTabOverlaySkinMixin {
             return original;
         }
 
-        UUID uuid = info.getProfile().id();
-        SkinLoader.ensureLoaded(info.getProfile());
-        ClientAsset.Texture customSkin = SkinCache.getSkin(uuid);
+        PlayerSkin skin = SkinTextureHelper.apply(info.getProfile(), original);
         boolean duplicate = config.skipDuplicateTabHead
                 && ComponentFaceDetector.containsPlayerFace(ComponentFaceDetector.renderableTabName(info));
 
         // The suppressed texture is the one the head draw will actually use, so
         // it must be resolved after the custom skin is known.
-        Identifier headTexture = customSkin != null
-                ? customSkin.texturePath()
-                : original.body().texturePath();
+        Identifier headTexture = skin.body().texturePath();
         if (duplicate) {
             SuppressedHeadState.set(headTexture);
         } else {
             SuppressedHeadState.clear();
         }
 
-        if (customSkin == null) {
-            return original;
-        }
-
-        ClientAsset.Texture customCape = SkinCache.getCape(uuid);
-        return new PlayerSkin(
-                customSkin,
-                customCape != null ? customCape : original.cape(),
-                original.elytra(),
-                original.model(),
-                original.secure()
-        );
+        return skin;
     }
 }

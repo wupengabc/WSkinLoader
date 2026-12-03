@@ -22,20 +22,18 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
@@ -46,14 +44,21 @@ public final class SafeTextureDownloader {
     private static final int CONNECT_TIMEOUT_MS = 5_000;
     private static final int READ_TIMEOUT_MS = 5_000;
     private static final long TOTAL_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(12);
-    private static final Object[] CACHE_LOCKS = new Object[64];
-    private static final ThreadPoolExecutor EXECUTOR = new ThreadPoolExecutor(3, 3, 0L, TimeUnit.MILLISECONDS,
-        new ArrayBlockingQueue<>(1024), runnable -> {
-        Thread thread = new Thread(runnable, "WSkinLoader-SafeDownload");
-        thread.setDaemon(true);
-        return thread;
-    }, new ThreadPoolExecutor.AbortPolicy());
-    public record DownloadedTexture(ClientAsset.Texture asset, PlayerModelType model) {}
+    private static final SkinWorkQueue EXECUTOR = new SkinWorkQueue(3, "WSkinLoader-SafeDownload");
+    private static final Object[] CACHE_LOCKS = java.util.stream.IntStream.range(0, 64)
+            .mapToObj(ignored -> new Object()).toArray();
+    private static final Map<CacheRequest, CompletableFuture<TextureBytes>> DOWNLOADS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> RATE_LIMITS = java.util.Collections.synchronizedMap(
+            new com.wupeng.wskinloader.client.util.BoundedCache<>(256));
+
+    enum CacheMode { NORMAL, FORCE, REVALIDATE }
+    private record CacheRequest(Path path, String url, boolean skin, CacheMode mode) {}
+    private record TextureBytes(byte[] bytes, boolean fromDisk, long freshUntil) {}
+    public record DownloadedTexture(ClientAsset.Texture asset, PlayerModelType model, boolean fromDisk, long freshUntil) {
+        DownloadedTexture(ClientAsset.Texture asset, PlayerModelType model) {
+            this(asset, model, false, Long.MAX_VALUE);
+        }
+    }
     record Registered(Identifier id, Executor executor, Runnable release,
                       String url, Path path, DownloadedTexture result) {}
     private static final Object REGISTRATION_LOCK = new Object();
@@ -62,78 +67,156 @@ public final class SafeTextureDownloader {
 
     private SafeTextureDownloader() {}
 
-    static {
-        Arrays.setAll(CACHE_LOCKS, ignored -> new Object());
-    }
-
     public static CompletableFuture<ClientAsset.Texture> download(SkinTextureDownloader downloader,
-            Identifier textureId, Path cachePath, String url, boolean skin, boolean refresh,
-            BooleanSupplier active) {
+            Identifier textureId, Path cachePath, String url, boolean skin, boolean refresh, BooleanSupplier active) {
         return downloadDetailed(downloader, textureId, cachePath, url, skin, refresh, active)
                 .thenApply(result -> result == null ? null : result.asset());
     }
 
-    public static CompletableFuture<DownloadedTexture> downloadDetailed(SkinTextureDownloader downloader,
-            Identifier textureId, Path cachePath, String url, boolean skin, boolean refresh,
+    static CompletableFuture<DownloadedTexture> downloadDetailed(SkinTextureDownloader downloader,
+            Identifier textureId, Path cachePath, String url, boolean skin, boolean refresh, BooleanSupplier active) {
+        return downloadDetailed(downloader, textureId, cachePath, url, skin,
+                refresh ? CacheMode.FORCE : CacheMode.NORMAL, SkinWorkQueue.VISIBLE, active);
+    }
+
+    static CompletableFuture<DownloadedTexture> downloadDetailed(SkinTextureDownloader downloader,
+            Identifier textureId, Path cachePath, String url, boolean skin, CacheMode mode, int priority,
             BooleanSupplier active) {
         Registered existing = REGISTERED.get(owner(textureId));
-        // Explicit invalidation removes the owner first. A remaining registration
-        // is a successful part of this load and can survive retries of the other part.
         if (existing != null && existing.url.equals(url) && existing.path.equals(cachePath)
+                && (mode != CacheMode.REVALIDATE || existing.result.freshUntil > System.currentTimeMillis())
                 && active.getAsBoolean()) return CompletableFuture.completedFuture(existing.result);
-        try {
-            return CompletableFuture.supplyAsync(() -> {
-            NativeImage image = null;
+        if (!active.getAsBoolean()) return CompletableFuture.completedFuture(null);
+        if (!ModConfig.isAllowedApiUrl(url)) return CompletableFuture.failedFuture(new IOException("Texture URL is not allowed"));
+
+        var request = new CacheRequest(cachePath, url, skin, mode);
+        var pending = new CompletableFuture<TextureBytes>();
+        var previous = DOWNLOADS.putIfAbsent(request, pending);
+        if (previous == null) {
             try {
-                if (!active.getAsBoolean()) return null;
-                Object cacheLock = CACHE_LOCKS[(cachePath.toAbsolutePath().normalize().hashCode() & 0x7fffffff) % CACHE_LOCKS.length];
-                byte[] bytes;
-                synchronized (cacheLock) {
-                    bytes = null;
-                    if (!refresh && Files.isRegularFile(cachePath)) {
-                        try {
-                            byte[] cached = readBounded(cachePath);
-                            validateImage(cached, skin);
-                            try (NativeImage decoded = NativeImage.read(cached)) {
-                                if (decoded.getWidth() <= 0 || decoded.getHeight() <= 0) throw new IOException("Invalid texture image");
-                            }
-                            bytes = cached;
-                        } catch (IOException | RuntimeException ignored) {
-                            if (active.getAsBoolean()) Files.deleteIfExists(cachePath);
-                        }
+                EXECUTOR.at(priority).execute(() -> {
+                    try {
+                        pending.complete(readTexture(request));
+                    } catch (Exception | Error e) {
+                        pending.completeExceptionally(e);
+                    } finally {
+                        DOWNLOADS.remove(request, pending);
                     }
-                    if (bytes == null) {
-                        bytes = fetch(url);
-                        if (bytes == null) {
-                            if (refresh && active.getAsBoolean()) Files.deleteIfExists(cachePath);
-                            return null;
-                        }
-                        validateImage(bytes, skin);
-                        try (NativeImage decoded = NativeImage.read(bytes)) {
-                            if (decoded.getWidth() <= 0 || decoded.getHeight() <= 0) throw new IOException("Invalid texture image");
-                        }
-                        if (!active.getAsBoolean()) return null;
-                        writeAtomically(cachePath, bytes);
-                    }
+                });
+            } catch (RuntimeException e) {
+                DOWNLOADS.remove(request, pending);
+                pending.completeExceptionally(e);
+            }
+        }
+        return (previous == null ? pending : previous).thenComposeAsync(texture ->
+                prepare(downloader, textureId, url, cachePath, skin, texture, active), EXECUTOR.at(priority));
+    }
+
+    private static TextureBytes readTexture(CacheRequest request) throws IOException {
+        synchronized (CACHE_LOCKS[Math.floorMod(request.path.hashCode(), CACHE_LOCKS.length)]) {
+            return readCachedTexture(request);
+        }
+    }
+
+    private static TextureBytes readCachedTexture(CacheRequest request) throws IOException {
+        Path path = request.path;
+        DiskTextureCache.maintain(path, 0);
+        if (request.mode != CacheMode.FORCE && Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                long freshUntil = DiskTextureCache.freshUntil(path);
+                if (freshUntil > System.currentTimeMillis() || request.mode == CacheMode.NORMAL) {
+                    byte[] cached = readBounded(path);
+                    validateDecoded(cached, request.skin);
+                    DiskTextureCache.touch(path);
+                    return new TextureBytes(cached, true, freshUntil);
                 }
-                PlayerModelType model = skin ? detectModel(bytes) : null;
-                image = NativeImage.read(bytes);
-                if (skin) image = processSkin(image, url);
-                if (!active.getAsBoolean()) {
-                    image.close();
-                    return null;
-                }
-                NativeImage ready = image;
-                SkinTextureDownloaderAccessor accessor = (SkinTextureDownloaderAccessor) downloader;
-                var registered = register(accessor, textureId, ready, url, cachePath, model, active);
-                image = null;
-                return registered.join();
-            } catch (Exception | Error e) {
-                if (image != null) image.close();
+            } catch (IOException | RuntimeException ignored) {
+                // Keep the cached entry until a replacement is validated.
+            }
+        }
+        long previousSize = 0;
+        try {
+            previousSize = Files.size(path);
+        } catch (java.nio.file.NoSuchFileException ignored) {
+            // Cache miss.
+        }
+        byte[] bytes = fetch(request.url);
+        if (bytes == null) {
+            if (Files.deleteIfExists(path)) DiskTextureCache.maintain(path, -previousSize);
+            return null;
+        }
+        validateDecoded(bytes, request.skin);
+        writeAtomically(path, bytes);
+        DiskTextureCache.maintain(path, bytes.length - previousSize);
+        return new TextureBytes(bytes, false, System.currentTimeMillis() + DiskTextureCache.MAX_AGE_MS);
+    }
+
+    private static CompletableFuture<DownloadedTexture> prepare(SkinTextureDownloader downloader,
+            Identifier textureId, String url, Path path, boolean skin, TextureBytes texture, BooleanSupplier active) {
+        if (texture == null || !active.getAsBoolean()) return CompletableFuture.completedFuture(null);
+        NativeImage image = null;
+        try {
+            PlayerModelType model = skin ? detectModel(texture.bytes) : null;
+            image = NativeImage.read(texture.bytes);
+            if (skin) image = processSkin(image, url);
+            if (!active.getAsBoolean()) {
+                image.close();
+                return CompletableFuture.completedFuture(null);
+            }
+            return register((SkinTextureDownloaderAccessor) downloader, textureId, image, url, path,
+                    model, texture.fromDisk, texture.freshUntil, active);
+        } catch (IOException | RuntimeException e) {
+            if (image != null) image.close();
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    private static void validateDecoded(byte[] bytes, boolean skin) throws IOException {
+        validateImage(bytes, skin);
+        try (NativeImage decoded = NativeImage.read(bytes)) {
+            if (decoded.getWidth() <= 0 || decoded.getHeight() <= 0) throw new IOException("Invalid texture image");
+        }
+    }
+
+    static CompletableFuture<Boolean> probe(String url, boolean skin) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                byte[] bytes = fetch(url);
+                if (bytes == null) return false;
+                validateDecoded(bytes, skin);
+                return true;
+            } catch (IOException e) {
                 throw new java.util.concurrent.CompletionException(e);
             }
-            }, EXECUTOR);
-        } catch (RuntimeException e) {
+        }, EXECUTOR.at(SkinWorkQueue.LOCAL));
+    }
+
+    static void importPng(Path source, Path destination, boolean skin) throws IOException {
+        byte[] bytes = readBounded(source);
+        if (bytes.length < 8 || java.nio.ByteBuffer.wrap(bytes).getLong() != 0x89504E470D0A1A0AL) {
+            throw new IOException("Expected a PNG image");
+        }
+        validateDecoded(bytes, skin);
+        writeAtomically(destination, bytes);
+    }
+
+    static CompletableFuture<DownloadedTexture> loadLocal(SkinTextureDownloader downloader, Identifier id,
+            Path path, boolean skin, BooleanSupplier active) {
+        if (path == null || !Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            return CompletableFuture.completedFuture(null);
+        }
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    byte[] bytes = readBounded(path);
+                    validateImage(bytes, skin);
+                    return new TextureBytes(bytes, false, Long.MAX_VALUE);
+                } catch (IOException e) {
+                    throw new java.util.concurrent.CompletionException(e);
+                }
+            }, EXECUTOR.at(SkinWorkQueue.LOCAL)).thenCompose(texture ->
+                    prepare(downloader, id, "local", path, skin, texture, active));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
             return CompletableFuture.failedFuture(e);
         }
     }
@@ -144,18 +227,21 @@ public final class SafeTextureDownloader {
     }
 
     public static void release(UUID uuid) {
+        release(uuid, true);
+        release(uuid, false);
+    }
+
+    static void release(UUID uuid, boolean skin) {
         java.util.List<Registered> retired = new java.util.ArrayList<>();
+        String owner = "wskinloader:" + (skin ? "skins/" : "capes/") + uuid;
         synchronized (REGISTRATION_LOCK) {
-            for (String folder : new String[] { "skins/", "capes/" }) {
-                String owner = "wskinloader:" + folder + uuid;
-                Registered entry = REGISTERED.remove(owner);
-                if (entry != null) retired.add(entry);
-                PENDING.values().removeIf(pending -> {
-                    if (!owner(pending.id).equals(owner)) return false;
-                    retired.add(pending);
-                    return true;
-                });
-            }
+            Registered entry = REGISTERED.remove(owner);
+            if (entry != null) retired.add(entry);
+            PENDING.values().removeIf(pending -> {
+                if (!owner(pending.id).equals(owner)) return false;
+                retired.add(pending);
+                return true;
+            });
         }
         retired.forEach(SafeTextureDownloader::retire);
     }
@@ -211,7 +297,8 @@ public final class SafeTextureDownloader {
     }
 
     private static CompletableFuture<DownloadedTexture> register(SkinTextureDownloaderAccessor accessor,
-            Identifier id, NativeImage image, String url, Path path, PlayerModelType model, BooleanSupplier active) {
+            Identifier id, NativeImage image, String url, Path path, PlayerModelType model, boolean fromDisk,
+            long freshUntil, BooleanSupplier active) {
         Executor mainThread = accessor.wskinloader$getMainThreadExecutor();
         TextureManager manager = accessor.wskinloader$getTextureManager();
         CompletableFuture<DownloadedTexture> result;
@@ -238,7 +325,8 @@ public final class SafeTextureDownloader {
                 manager.release(id);
                 return null;
             }
-            DownloadedTexture downloaded = new DownloadedTexture(new ClientAsset.DownloadedTexture(id, "wskinloader:validated"), model);
+            DownloadedTexture downloaded = new DownloadedTexture(
+                    new ClientAsset.DownloadedTexture(id, "wskinloader:validated"), model, fromDisk, freshUntil);
             registerPending(new Registered(id, mainThread, () -> manager.release(id), url, path, downloaded));
             // Invalidation may have occurred between the active check and registration.
             if (!active.getAsBoolean()) {
@@ -302,15 +390,19 @@ public final class SafeTextureDownloader {
     private static byte[] fetch(String value, int redirects, long deadline) throws IOException {
         checkDeadline(deadline);
         if (!ModConfig.isAllowedApiUrl(value)) throw new IOException("Texture URL is not allowed");
-        URI uri = URI.create(value);
+        URI uri = upgradeMojangTextureUrl(URI.create(value));
         String host = uri.getHost();
-        int port = uri.getPort() < 0 ? (uri.getScheme().equalsIgnoreCase("https") ? 443 : 80) : uri.getPort();
+        String hostKey = host.toLowerCase(java.util.Locale.ROOT);
+        Long retryDeadline = RATE_LIMITS.get(hostKey);
+        if (retryDeadline != null && retryDeadline - System.nanoTime() > 0) throw new IOException("Texture server rate limited");
+        boolean https = uri.getScheme().equalsIgnoreCase("https");
+        int port = uri.getPort() < 0 ? (https ? 443 : 80) : uri.getPort();
         InetAddress[] addresses = InetAddress.getAllByName(host);
-        try (Socket raw = connectPublic(addresses, port, deadline)) {
+        try (Socket raw = connectTextureHost(addresses, port, https, deadline)) {
             raw.setSoTimeout(READ_TIMEOUT_MS);
             Socket socket = raw;
             SSLSocket tlsSocket = null;
-            if (uri.getScheme().equalsIgnoreCase("https")) {
+            if (https) {
                 SSLSocket tls = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(raw, host, port, true);
                 javax.net.ssl.SSLParameters parameters = tls.getSSLParameters();
                 parameters.setEndpointIdentificationAlgorithm("HTTPS");
@@ -335,6 +427,7 @@ public final class SafeTextureDownloader {
             int contentLength = -1;
             boolean chunked = false;
             String location = null;
+            String retryAfter = null;
             while (true) {
                 String line = readLine(input, MAX_HEADER_BYTES - headerBytes, deadline);
                 if (line == null) throw new IOException("Truncated HTTP headers");
@@ -354,6 +447,8 @@ public final class SafeTextureDownloader {
                     chunked = true;
                 } else if (name.equalsIgnoreCase("Content-Encoding") && !header.equalsIgnoreCase("identity")) {
                     throw new IOException("Encoded texture responses are not supported");
+                } else if (name.equalsIgnoreCase("Retry-After")) {
+                    retryAfter = header;
                 } else if (name.equalsIgnoreCase("Location")) {
                     if (location != null) throw new IOException("Duplicate redirect location");
                     location = header;
@@ -361,6 +456,10 @@ public final class SafeTextureDownloader {
             }
             if (chunked && contentLength >= 0) throw new IOException("Ambiguous HTTP response framing");
             if (code == 404 || code == 204) return null;
+            if (code == 429) {
+                RATE_LIMITS.put(hostKey, System.nanoTime() + TimeUnit.SECONDS.toNanos(retryDelay(retryAfter)));
+                throw new IOException("Texture server rate limited");
+            }
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 if (redirects >= 5 || location == null) throw new IOException("Invalid or excessive redirects");
                 URI next = redirectTarget(uri, location);
@@ -376,10 +475,39 @@ public final class SafeTextureDownloader {
         }
     }
 
-    private static Socket connectPublic(InetAddress[] addresses, int port, long deadline) throws IOException {
-        IOException failure = new IOException("No reachable public address for texture host");
+    static long retryDelay(String value) {
+        if (value == null || value.isBlank()) return 30;
+        long seconds;
+        try {
+            seconds = Long.parseLong(value);
+        } catch (NumberFormatException ignored) {
+            try {
+                var retry = java.time.ZonedDateTime.parse(value, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME);
+                seconds = java.time.Duration.between(java.time.Instant.now(), retry.toInstant()).toSeconds();
+            } catch (java.time.DateTimeException invalid) {
+                return 30;
+            }
+        }
+        return Math.clamp(seconds, 1, 300);
+    }
+
+    private static Socket connectTextureHost(InetAddress[] addresses, int port, boolean https, long deadline)
+            throws IOException {
+        IOException failure = new IOException("No reachable address for texture host");
+        boolean hasAllowedAddress = false;
+        boolean fakeIpRequiresHttps = false;
         for (InetAddress address : addresses) {
-            if (!isPublicAddress(address)) continue;
+            if (!isPublicAddress(address)) {
+                // The URL check rejected reserved IP literals. TLS verifies the original DNS hostname.
+                if (!FakeIpRanges.CONFIGURED.contains(address) || NetworkInterface.getByInetAddress(address) != null) {
+                    continue;
+                }
+                if (!https) {
+                    fakeIpRequiresHttps = true;
+                    continue;
+                }
+            }
+            hasAllowedAddress = true;
             checkDeadline(deadline);
             Socket socket = new Socket();
             try {
@@ -392,7 +520,19 @@ public final class SafeTextureDownloader {
                 failure.addSuppressed(e);
             }
         }
+        if (!hasAllowedAddress) {
+            if (fakeIpRequiresHttps) throw new IOException("Texture Fake-IP requires HTTPS");
+            throw new IOException("Texture DNS returned only non-public addresses");
+        }
         throw failure;
+    }
+
+    static URI upgradeMojangTextureUrl(URI uri) {
+        // Mojang still returns legacy HTTP texture URLs. Upgrade at fetch time so disk cache keys stay valid.
+        if (!"http".equalsIgnoreCase(uri.getScheme()) || !"textures.minecraft.net".equalsIgnoreCase(uri.getHost())
+                || (uri.getPort() != -1 && uri.getPort() != 80)) return uri;
+        String query = uri.getRawQuery();
+        return URI.create("https://textures.minecraft.net" + uri.getRawPath() + (query == null ? "" : "?" + query));
     }
 
     static URI redirectTarget(URI from, String location) throws IOException {

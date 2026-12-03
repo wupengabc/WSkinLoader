@@ -38,7 +38,7 @@ dependencies {
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
     // ModMenu
-    implementation "com.terraformersmc:modmenu:20.0.0-beta.2"
+    implementation "com.terraformersmc:modmenu:21.0.2"
 
     // Property-based testing with jqwik (runs on JUnit Platform)
     testImplementation "net.jqwik:jqwik:1.9.2"
@@ -89,7 +89,7 @@ java {
 jar {
     inputs.property "archivesName", project.base.archivesName
 
-    from("LICENSE.txt") {
+    from("gradle/LICENSE.txt") {
         rename { "${it}_${inputs.properties.archivesName}" }
     }
 }

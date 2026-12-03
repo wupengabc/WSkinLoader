@@ -1,8 +1,6 @@
 package com.wupeng.wskinloader.client.mixin;
 
-import com.wupeng.wskinloader.client.skin.SkinCache;
 import com.wupeng.wskinloader.client.skin.SkinLoader;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.blockentity.SkullBlockRenderer;
 import net.minecraft.client.renderer.blockentity.state.SkullBlockRenderState;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
@@ -33,13 +31,6 @@ public abstract class SkullBlockEntityRendererMixin {
             return;
         }
         
-        // 如果还没有缓存，触发皮肤加载
-        if (SkinCache.getSkin(ownerProfile.partialProfile().id()) == null) {
-            Minecraft client = Minecraft.getInstance();
-            if (client != null && client.getSkinManager() != null) {
-                PlayerSkinProviderAccessor accessor = (PlayerSkinProviderAccessor) client.getSkinManager();
-                SkinLoader.loadSkinForProfile(ownerProfile.partialProfile(), accessor.getDownloader());
-            }
-        }
+        SkinLoader.ensureLoaded(ownerProfile.partialProfile());
     }
 }

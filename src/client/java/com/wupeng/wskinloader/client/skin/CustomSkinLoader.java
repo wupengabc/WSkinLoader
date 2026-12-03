@@ -17,47 +17,61 @@ public final class CustomSkinLoader {
     private static final System.Logger LOGGER = System.getLogger("wskinloader");
 
     public record LoadedTexture(ClientAsset.Texture asset, String sourceAlias, Path cachePath,
-                                net.minecraft.world.entity.player.PlayerModelType model) {}
+                                net.minecraft.world.entity.player.PlayerModelType model, long freshUntil) {}
 
     private CustomSkinLoader() {}
 
     public static CompletableFuture<LoadedTexture> load(List<ModConfig.ApiConfig> apis, String playerName,
             SkinTextureDownloader downloader, Path cachePath, Identifier textureId,
             MinecraftProfileTexture.Type type, int apiIndex, boolean refresh, BooleanSupplier active) {
+        return load(apis, playerName, downloader, cachePath, textureId, type, apiIndex,
+                refresh ? SafeTextureDownloader.CacheMode.FORCE : SafeTextureDownloader.CacheMode.NORMAL,
+                SkinWorkQueue.VISIBLE, active, new SkinDiagnostics.Trace());
+    }
+
+    static CompletableFuture<LoadedTexture> load(List<ModConfig.ApiConfig> apis, String playerName,
+            SkinTextureDownloader downloader, Path cachePath, Identifier textureId,
+            MinecraftProfileTexture.Type type, int apiIndex, SafeTextureDownloader.CacheMode mode,
+            int priority, BooleanSupplier active, SkinDiagnostics.Trace trace) {
         if (playerName == null || playerName.isBlank() || apis == null || apis.isEmpty())
             return CompletableFuture.completedFuture(null);
         if (apiIndex >= apis.size() || apiIndex < -1) return CompletableFuture.completedFuture(null);
         int start = apiIndex < 0 ? 0 : apiIndex;
         return tryLoad(apis, start, apiIndex < 0 ? apis.size() : start + 1, playerName, downloader,
-                cachePath, textureId, type, refresh, active, null);
+                cachePath, textureId, type, mode, priority, active, trace, null);
     }
 
     private static CompletableFuture<LoadedTexture> tryLoad(List<ModConfig.ApiConfig> apis, int index, int end,
             String playerName, SkinTextureDownloader downloader, Path basePath, Identifier textureId,
-            MinecraftProfileTexture.Type type, boolean refresh, BooleanSupplier active, Throwable lastError) {
+            MinecraftProfileTexture.Type type, SafeTextureDownloader.CacheMode mode, int priority,
+            BooleanSupplier active, SkinDiagnostics.Trace trace, Throwable lastError) {
         if (!active.getAsBoolean()) return CompletableFuture.completedFuture(null);
         if (index >= end) return lastError == null ? CompletableFuture.completedFuture(null)
                 : CompletableFuture.failedFuture(lastError);
         ModConfig.ApiConfig api = apis.get(index);
+        String source = api != null && api.alias != null && !api.alias.isBlank() ? api.alias : "API " + (index + 1);
         String url = buildUrl(api == null ? null : api.url, playerName);
         if (url == null) {
             LOGGER.log(System.Logger.Level.DEBUG, "Skipping invalid texture API at index {0}", index);
+            trace.add(source, "invalid_url");
             return tryLoad(apis, index + 1, end, playerName, downloader, basePath, textureId,
-                    type, refresh, active, lastError);
+                    type, mode, priority, active, trace, lastError);
         }
         Path sourcePath = sourceCachePath(basePath, url);
         return SafeTextureDownloader.downloadDetailed(downloader, textureId, sourcePath, url,
-                        type == MinecraftProfileTexture.Type.SKIN, refresh, active)
+                        type == MinecraftProfileTexture.Type.SKIN, mode, priority, active)
                 .handle((downloaded, error) -> {
                     if (downloaded != null) {
+                        trace.add(source, downloaded.fromDisk() ? "cached" : "downloaded");
                         if (active.getAsBoolean()) return CompletableFuture.completedFuture(new LoadedTexture(downloaded.asset(),
-                                api.alias == null ? "" : api.alias, sourcePath, downloaded.model()));
+                                source, sourcePath, downloaded.model(), downloaded.freshUntil()));
                         SafeTextureDownloader.discard(downloaded.asset());
                         return CompletableFuture.<LoadedTexture>completedFuture(null);
                     }
                     if (error != null) LOGGER.log(System.Logger.Level.DEBUG, "Texture API failed at index " + index, error);
+                    trace.add(source, error == null ? "missing" : SkinDiagnostics.failure(error));
                     return tryLoad(apis, index + 1, end, playerName, downloader, basePath, textureId,
-                            type, refresh, active, error == null ? lastError : error);
+                            type, mode, priority, active, trace, error == null ? lastError : error);
                 }).thenCompose(future -> future);
     }
 
