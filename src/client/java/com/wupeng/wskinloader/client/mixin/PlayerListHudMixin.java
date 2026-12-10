@@ -29,7 +29,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 public abstract class PlayerListHudMixin {
 
     @Redirect(
-        method = "extractRenderState",
+        method = "extractContents",
         at = @At(
             value = "INVOKE",
             target = "Lnet/minecraft/client/multiplayer/ClientPacketListener;onlineMode()Z"

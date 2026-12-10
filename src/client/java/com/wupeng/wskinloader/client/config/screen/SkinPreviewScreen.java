@@ -170,17 +170,17 @@ public class SkinPreviewScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor ctx, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor ctx) {
         // Viewport is intentionally transparent so the (blurred) world shows through.
         ctx.centeredText(this.font, Component.translatable("wskinloader.preview.3d_title"),
                 this.previewX + this.previewW / 2, this.previewY + 8, 0xFFA0A0B0);
-        this.renderPreview(ctx, mouseX, mouseY);
+        this.renderPreview(ctx);
 
-        super.extractRenderState(ctx, mouseX, mouseY, delta);
+        super.extractRenderState(ctx);
 
     }
 
-    private void renderPreview(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+    private void renderPreview(GuiGraphicsExtractor graphics) {
         int centerX = this.previewX + this.previewW / 2;
         int centerY = this.previewY + this.previewH / 2;
 

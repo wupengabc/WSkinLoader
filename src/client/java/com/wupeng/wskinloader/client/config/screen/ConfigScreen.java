@@ -997,7 +997,7 @@ public class ConfigScreen extends Screen {
     // ------------------------------------------------------------------
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor ctx, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor ctx) {
         // Translucent panels behind the sidebar and the content column, so the
         // screen reads as a single panel while the widgets keep vanilla styling.
         int top = this.sidebarTop() - 4;
@@ -1005,7 +1005,7 @@ public class ConfigScreen extends Screen {
         this.drawPanel(ctx, this.sidebarLeft() - 4, top, SIDEBAR_WIDTH + 8, bottom - top);
         this.drawPanel(ctx, this.contentLeft() - 6, top, this.contentWidth() + 12, bottom - top);
 
-        super.extractRenderState(ctx, mouseX, mouseY, delta);
+        super.extractRenderState(ctx);
 
         if (this.validationError != null) {
             ctx.centeredText(this.font, this.validationError, this.width / 2,
@@ -1227,7 +1227,7 @@ public class ConfigScreen extends Screen {
             }
 
             @Override
-            public void extractContent(GuiGraphicsExtractor graphics, int mouseX, int mouseY, boolean hovered, float a) {
+            public void extractContent(GuiGraphicsExtractor graphics, boolean hovered) {
                 boolean selected = PageList.this.getSelected() == this;
                 int color = selected ? 0xFFFFFFFF : (hovered ? 0xFFE8E8F0 : 0xFFB0B0BC);
                 int y = this.getContentY() + (this.getContentHeight() - 9) / 2;
@@ -1302,7 +1302,7 @@ public class ConfigScreen extends Screen {
             }
 
             @Override
-            public void extractContent(GuiGraphicsExtractor graphics, int mouseX, int mouseY, boolean hovered, float a) {
+            public void extractContent(GuiGraphicsExtractor graphics, boolean hovered) {
                 Font font = RowList.this.minecraft.font;
                 List<AbstractWidget> controls = this.row.controls();
 
@@ -1328,7 +1328,7 @@ public class ConfigScreen extends Screen {
                 int controlX = this.getContentX() + this.getContentWidth() - 4 - controlsWidth;
                 for (AbstractWidget widget : controls) {
                     widget.setPosition(controlX, this.getContentY() + (this.getContentHeight() - widget.getHeight()) / 2);
-                    widget.extractRenderState(graphics, mouseX, mouseY, a);
+                    widget.extractRenderState(graphics);
                     controlX += widget.getWidth() + GAP;
                 }
             }

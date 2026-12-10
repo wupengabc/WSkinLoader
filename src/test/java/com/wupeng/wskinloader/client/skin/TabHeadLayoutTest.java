@@ -2,9 +2,11 @@ package com.wupeng.wskinloader.client.skin;
 
 import com.wupeng.wskinloader.client.util.ComponentFaceDetector;
 import com.wupeng.wskinloader.client.util.TabHeadLayout;
+import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
+import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.contents.objects.AtlasSprite;
 import net.minecraft.network.chat.contents.objects.PlayerSprite;
 import net.minecraft.resources.Identifier;
@@ -39,9 +41,9 @@ public class TabHeadLayoutTest {
 
     @Test
     public void detectsFlattenedPlayerFontButNotEmptyStyledText() {
-        for (Component component : face().toFlatList()) {
-            assertTrue(ComponentFaceDetector.containsPlayerFace(component));
-        }
+        Component flattened = face().visitUnbounded((style, contents) ->
+                Optional.of(Component.literal(contents).setStyle(style)), Style.EMPTY).orElseThrow();
+        assertTrue(ComponentFaceDetector.containsPlayerFace(flattened));
         assertFalse(ComponentFaceDetector.containsPlayerFace(Component.empty().withStyle(style ->
                 style.withFont(new FontDescription.PlayerSprite(ResolvableProfile.createUnresolved("Alice"), true)))));
     }

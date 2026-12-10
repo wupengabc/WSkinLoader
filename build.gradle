@@ -29,7 +29,10 @@ loom {
 
 repositories {
     mavenCentral()
-    maven { url "https://maven.terraformersmc.com/releases/" }
+    maven {
+        url = "https://api.modrinth.com/maven"
+        content { includeModule("maven.modrinth", "modmenu") }
+    }
 }
 
 dependencies {
@@ -38,7 +41,7 @@ dependencies {
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
     // ModMenu
-    implementation "com.terraformersmc:modmenu:21.0.2"
+    implementation "maven.modrinth:modmenu:22.0.0-rc.1"
 
     // Property-based testing with jqwik (runs on JUnit Platform)
     testImplementation "net.jqwik:jqwik:1.9.2"

@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-All%20Rights%20Reserved-lightgrey)](gradle/LICENSE.txt)
 [![GitHub Release](https://img.shields.io/github/v/release/wupengabc/wskinloader)](https://github.com/wupengabc/wskinloader/releases)
 [![GitHub Issues](https://img.shields.io/github/issues/wupengabc/wskinloader)](https://github.com/wupengabc/wskinloader/issues)
-[![CI](https://img.shields.io/github/actions/workflow/status/wupengabc/wskinloader/ci.yml?branch=master&label=CI)](https://github.com/wupengabc/wskinloader/actions)
+[![CI](https://img.shields.io/github/actions/workflow/status/wupengabc/wskinloader/ci.yml?branch=main&label=CI)](https://github.com/wupengabc/wskinloader/actions)
 
 **English** | [中文](#中文)
 
@@ -31,7 +31,7 @@ A **client-side Minecraft Fabric mod** that loads skins and capes from **custom 
 
 ## Installation
 
-1. Install [Fabric Loader](https://fabricmc.net/use/) for Minecraft 26.3.
+1. Install [Fabric Loader](https://fabricmc.net/use/) for Minecraft 26.4.
 2. Download [Fabric API](https://modrinth.com/mod/fabric-api) and put it in `mods/`.
 3. Download the WSkinLoader jar from [Modrinth](https://modrinth.com/mod/wskinloader) and put it in `mods/`.
 4. (Recommended) Install [ModMenu](https://modrinth.com/mod/modmenu) to open the config screen.
@@ -222,7 +222,7 @@ or in the config file:
 
 ## 安装
 
-1. 为 Minecraft 26.3 安装 [Fabric Loader](https://fabricmc.net/use/)。
+1. 为 Minecraft 26.4 安装 [Fabric Loader](https://fabricmc.net/use/)。
 2. 将 [Fabric API](https://modrinth.com/mod/fabric-api) 放入 `mods/`。
 3. 从 [Modrinth](https://modrinth.com/mod/wskinloader) 下载 WSkinLoader 并放入 `mods/`。
 4. （推荐）安装 [ModMenu](https://modrinth.com/mod/modmenu) 以打开配置界面。

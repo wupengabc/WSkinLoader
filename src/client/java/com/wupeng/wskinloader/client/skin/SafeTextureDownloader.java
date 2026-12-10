@@ -3,9 +3,10 @@ package com.wupeng.wskinloader.client.skin;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.wupeng.wskinloader.client.config.ModConfig;
 import com.wupeng.wskinloader.client.mixin.SkinTextureDownloaderAccessor;
-import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
 import net.minecraft.client.renderer.texture.SkinTextureDownloader;
 import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.core.ClientAsset;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.PlayerModelType;
@@ -261,7 +262,7 @@ public final class SafeTextureDownloader {
         try {
             entry.executor.execute(entry.release);
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
-            // Once the render executor stops, TextureManager owns final resource cleanup.
+            // The graphics device is torn down when the render executor stops.
         }
     }
 
@@ -304,36 +305,33 @@ public final class SafeTextureDownloader {
         CompletableFuture<DownloadedTexture> result;
         try {
             result = CompletableFuture.supplyAsync(() -> {
-            if (!active.getAsBoolean()) {
-                image.close();
-                return null;
-            }
-            final DynamicTexture texture;
-            try {
-                texture = new DynamicTexture(id::toString, image);
-            } catch (RuntimeException | Error e) {
-                image.close();
-                throw e;
-            }
-            try {
-                manager.register(id, texture);
-            } catch (RuntimeException | Error e) {
-                texture.close();
-                throw e;
-            }
-            if (!active.getAsBoolean()) {
-                manager.release(id);
-                return null;
-            }
-            DownloadedTexture downloaded = new DownloadedTexture(
-                    new ClientAsset.DownloadedTexture(id, "wskinloader:validated"), model, fromDisk, freshUntil);
-            registerPending(new Registered(id, mainThread, () -> manager.release(id), url, path, downloaded));
-            // Invalidation may have occurred between the active check and registration.
-            if (!active.getAsBoolean()) {
-                discard(downloaded.asset());
-                return null;
-            }
-            return downloaded;
+                TextureResources texture;
+                try (image) {
+                    if (!active.getAsBoolean()) return null;
+                    texture = TextureResources.from2dImage(id::toString, image);
+                }
+                try {
+                    manager.registerProvider(id, new ExternalTextureProvider(texture));
+                } catch (RuntimeException | Error e) {
+                    texture.close();
+                    throw e;
+                }
+                // ExternalTextureProvider keeps the same GPU handle across resource reloads.
+                Runnable release = () -> {
+                    try {
+                        manager.release(id);
+                    } finally {
+                        texture.close();
+                    }
+                };
+                DownloadedTexture downloaded = new DownloadedTexture(
+                        new ClientAsset.DownloadedTexture(id, "wskinloader:validated"), model, fromDisk, freshUntil);
+                registerPending(new Registered(id, mainThread, release, url, path, downloaded));
+                if (!active.getAsBoolean()) {
+                    discard(downloaded.asset());
+                    return null;
+                }
+                return downloaded;
             }, mainThread);
         } catch (RuntimeException e) {
             image.close();

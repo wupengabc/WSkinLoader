@@ -109,7 +109,7 @@ public abstract class PlayerSkinCacheEntryMixin {
             if (client != null) {
                 this.textureView = client.getTextureManager()
                         .getTexture(this.wskinloader$memorizedSkin.texturePath())
-                        .getTextureView();
+                        .textureView();
             }
         }
     }

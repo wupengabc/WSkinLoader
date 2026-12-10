@@ -29,7 +29,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 public abstract class PlayerTabOverlaySkinMixin {
 
     @Redirect(
-            method = "extractRenderState",
+            method = "extractContents",
             at = @At(
                     value = "INVOKE",
                     target = "Lnet/minecraft/client/multiplayer/PlayerInfo;getSkin()Lnet/minecraft/world/entity/player/PlayerSkin;"

@@ -42,9 +42,8 @@ public final class ComponentFaceDetector {
         if (component == null) {
             return false;
         }
-        Boolean found = component.visit((style, contents) -> isPlayerFaceStyle(style) ? java.util.Optional.of(true) : java.util.Optional.empty(), Style.EMPTY)
-                .orElse(false);
-        return Boolean.TRUE.equals(found);
+        return component.visit((style, contents) -> isPlayerFaceStyle(style)
+                ? java.util.Optional.of(true) : java.util.Optional.empty(), false, Style.EMPTY).orElse(false);
     }
 
     private static boolean isPlayerFaceStyle(Style style) {

@@ -27,11 +27,11 @@ assignees: ''
 
 **环境信息：**
  - 操作系统: [例如 Windows 11, macOS 14, Linux Ubuntu 22.04]
- - Minecraft 版本: [例如 1.21.1]
- - Fabric Loader 版本: [例如 0.19.5]
- - Fabric API 版本: [例如 0.160.5+26.3]
- - WSkinLoader 版本: [例如 1.6.2]
- - 其他相关模组: [例如 ModMenu 9.0.0]
+ - Minecraft 版本: [例如 26.4]
+ - Fabric Loader 版本: [例如 0.20.1]
+ - Fabric API 版本: [例如 0.169.3+26.4]
+ - WSkinLoader 版本: [例如 1.7.0]
+ - 其他相关模组: [例如 Mod Menu 22.0.0-rc.1]
 
 **日志文件**
 请附上相关的日志文件内容（位于 `.minecraft/logs/latest.log`）：
