@@ -7,6 +7,8 @@
 
 **English** | [中文](#中文)
 
+[1.7.0 changelog / 更新日志](docs/releases/1.7.0.md)
+
 A **client-side Minecraft Fabric mod** that loads skins and capes from **custom APIs (LittleSkin, Blessing Skin, etc.)** for offline players, while **premium players keep their official Mojang textures**. Includes player-to-player texture mapping, a vanilla-style in-game config screen, and a 3D skin preview.
 
 ---
